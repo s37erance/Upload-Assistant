@@ -1225,6 +1225,15 @@ class Prep:
             if meta.get('no_tag', False):
                 meta['tag'] = ""
 
+            personal_release_groups = {
+                str(group).lstrip("-").upper()
+                for group in self.config["DEFAULT"].get("personal_release_groups", [])
+            }
+            release_group = str(meta.get("tag", "")).lstrip("-").upper()
+
+            if release_group in personal_release_groups:
+                meta["personalrelease"] = True
+
             if meta.get('tag') == "-SubsPlease":  # SubsPlease-specific
                 tracks = meta.get('mediainfo', {}).get('media', {}).get('track', [])  # Get all tracks
                 bitrate = tracks[1].get('BitRate', '') if len(tracks) > 1 and not isinstance(tracks[1].get('BitRate', ''), dict) else ''  # Check that bitrate is not a dict

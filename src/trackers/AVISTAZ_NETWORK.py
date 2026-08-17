@@ -503,13 +503,13 @@ class AZTrackerBase:
         local_files = sorted(screenshot_dir.glob('*.png'))
         results: list[str] = []
 
-        limit = 3 if meta.get('tv_pack', '') == 0 else 15
+        limit = 6 if meta.get('tv_pack', '') == 0 else 15
 
         disc_menu_links = [
             img.get('raw_url')
             for img in meta.get('menu_images', [])
             if img.get('raw_url')
-        ][:12]  # minimum number of screenshots is 3, so we can allow up to 12 menu images
+        ][:12]  # minimum number of screenshots is 6, so we can allow up to 12 menu images
 
         async def upload_local_file(path: Path):
             async with aiofiles.open(path, 'rb') as f:
@@ -1015,7 +1015,7 @@ class AZTrackerBase:
 
     def check_data(self, meta: Meta, data: dict[str, Any]):
         if not meta.get('debug', False):
-            if len(data['screenshots[]']) < 3:
+            if len(data['screenshots[]']) < 6:
                 return f'UPLOAD FAILED: The {self.tracker} image host did not return the minimum number of screenshots.'
 
             if not self.upload_url_step2 or not data.get("task_id") or not data.get("info_hash"):

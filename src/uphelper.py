@@ -243,7 +243,7 @@ class UploadHelper:
                         similarity = SequenceMatcher(None, entry_name, display_name.lower().strip()).ratio()
                         if meta['debug']:
                             console.print(f"[debug] Comparing sizes with similarity {similarity:.4f}")
-                        if similarity > 0.9 and tracker_download_link:
+                        if (similarity > 0.9 or tracker_name == "HUNO") and tracker_download_link:
                             meta[f'{tracker_name}_cross_seed'] = tracker_download_link
                             if meta['debug']:
                                 console.print(f'[bold red]Cross-seed link saved for {tracker_name}: {Redaction.redact_private_info(tracker_download_link)}.[/bold red]')

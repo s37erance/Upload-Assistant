@@ -4,6 +4,8 @@ from typing import Any, Optional
 import cli_ui
 
 from src.console import console
+from src.get_desc import DescriptionBuilder
+from src.rehostimages import RehostImagesManager
 from src.trackers.COMMON import COMMON
 from src.trackers.UNIT3D import UNIT3D
 
@@ -13,7 +15,22 @@ class BLU(UNIT3D):
         super().__init__(config, tracker_name='BLU')
         self.config = config
         self.common = COMMON(config)
+        self.rehost_images_manager = RehostImagesManager(config)
         self.tracker = 'BLU'
+
+        self.approved_image_hosts = [
+            "bluimg",
+            "imgbb",
+            "imgbox",
+            "pixhost",
+        ]
+
+        self.preferred_image_hosts = [
+            "bluimg",
+            "imgbb",
+            "imgbox",
+            "pixhost",
+        ]
         self.base_url = 'https://blutopia.cc'
         self.id_url = f'{self.base_url}/api/torrents/'
         self.upload_url = f'{self.base_url}/api/torrents/upload'
@@ -31,6 +48,42 @@ class BLU(UNIT3D):
             'WKS', 'x0r', 'xRed', 'XS', 'YIFY', 'ZKBL', 'ZmN', 'ZMNT',
         ]
         pass
+
+    async def check_image_hosts(self, meta: dict[str, Any]) -> None:
+        url_host_mapping = {
+            "img.blutopia.cc": "bluimg",
+            "ibb.co": "imgbb",
+            "imgbox.com": "imgbox",
+            "pixhost.to": "pixhost",
+        }
+
+        await self.rehost_images_manager.check_hosts(
+            meta,
+            self.tracker,
+            url_host_mapping=url_host_mapping,
+            img_host_index=1,
+            approved_image_hosts=self.approved_image_hosts,
+            preferred_image_hosts=self.preferred_image_hosts,
+        )
+
+    async def get_description(self, meta: dict[str, Any]) -> dict[str, str]:
+        image_list = (
+            meta["BLU_images_key"]
+            if meta.get("BLU_images_key")
+            else meta.get("image_list", [])
+        )
+
+        return {
+            "description": await DescriptionBuilder(
+                self.tracker,
+                self.config,
+            ).unit3d_edit_desc(
+                meta,
+                image_list=image_list,
+                approved_image_hosts=self.approved_image_hosts,
+                comparison=True,
+            )
+        }
 
     async def get_additional_checks(self, meta: dict[str, Any]) -> bool:
         should_continue = True

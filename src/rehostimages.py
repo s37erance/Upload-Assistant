@@ -57,6 +57,7 @@ class RehostImagesManager:
         url_host_mapping: dict[str, str],
         img_host_index: int = 1,
         approved_image_hosts: Optional[list[str]] = None,
+        preferred_image_hosts: Optional[list[str]] = None,
     ) -> tuple[list[dict[str, str]], bool, bool]:
         return await _check_hosts(
             meta,
@@ -64,6 +65,7 @@ class RehostImagesManager:
             url_host_mapping,
             img_host_index=img_host_index,
             approved_image_hosts=approved_image_hosts,
+            preferred_image_hosts=preferred_image_hosts,
             default_config=self.default_config,
             takescreens_manager=self.takescreens_manager,
             uploadscreens_manager=self.uploadscreens_manager,
@@ -97,6 +99,7 @@ async def _check_hosts(
     url_host_mapping: dict[str, str],
     img_host_index: int = 1,
     approved_image_hosts: Optional[list[str]] = None,
+    preferred_image_hosts: Optional[list[str]] = None,
     default_config: Optional[Mapping[str, Any]] = None,
     takescreens_manager: Optional[TakeScreensManager] = None,
     uploadscreens_manager: Optional[UploadScreensManager] = None,
@@ -109,6 +112,15 @@ async def _check_hosts(
         raise ValueError("uploadscreens_manager is required")
     if approved_image_hosts is None:
         approved_image_hosts = []
+    if preferred_image_hosts is None:
+        preferred_image_hosts = []
+
+    existing_approved_hosts = (
+        [preferred_image_hosts[0]]
+        if preferred_image_hosts
+        else approved_image_hosts
+    )
+
     new_images_key = f'{tracker}_images_key'
     if meta.get('skip_imghost_upload', False):
         if meta['debug']:
@@ -143,7 +155,7 @@ async def _check_hosts(
 
             if mapped_host:
                 mapped_host = url_host_mapping.get(mapped_host, mapped_host)
-                if mapped_host in approved_image_hosts:
+                if mapped_host in existing_approved_hosts:
                     approved_images.append(image)
                     if meta['debug']:
                         console.print(f"[green]URL '{raw_url}' is from approved host '{mapped_host}'.")
@@ -243,6 +255,7 @@ async def _check_hosts(
             tracker,
             url_host_mapping,
             approved_image_hosts,
+            preferred_image_hosts=preferred_image_hosts,
             img_host_index=img_host_index,
             default_config=default_config,
             takescreens_manager=takescreens_manager,
@@ -275,6 +288,7 @@ async def _handle_image_upload(
     tracker: str,
     url_host_mapping: dict[str, str],
     approved_image_hosts: Optional[list[str]] = None,
+    preferred_image_hosts: Optional[list[str]] = None,
     img_host_index: int = 1,
     file: Optional[str] = None,
     default_config: Optional[Mapping[str, Any]] = None,
@@ -289,6 +303,9 @@ async def _handle_image_upload(
         raise ValueError("uploadscreens_manager is required")
     if approved_image_hosts is None:
         approved_image_hosts = []
+    if preferred_image_hosts is None:
+        preferred_image_hosts = []
+
     original_imghost = meta.get('imghost')
     retry_mode = False
     images_reuploaded = False
@@ -538,26 +555,53 @@ async def _handle_image_upload(
     if not meta.get('skip_imghost_upload', False):
         uploaded_images: list[dict[str, str]] = []
 
-        # Add a max retry limit to prevent infinite loop
-        max_retries = len(approved_image_hosts)
-        while img_host_index <= max_retries:
-            current_img_host_key = f'img_host_{img_host_index}'
-            current_img_host = _as_str(default_config.get(current_img_host_key))
-
-            if not current_img_host:
-                console.print("[red]No more image hosts left to try.")
+        if preferred_image_hosts:
+            if img_host_index > len(preferred_image_hosts):
+                console.print("[red]No more tracker-specific image hosts left to try.")
                 return [], True, images_reuploaded
 
+            current_img_host = preferred_image_hosts[img_host_index - 1]
+
             if current_img_host not in approved_image_hosts:
-                console.print(f"[red]Your preferred image host '{current_img_host}' is not supported at {tracker}, trying next host.")
-                retry_mode = True
-                images_reuploaded = True
-                img_host_index += 1
-                continue
-            else:
+                console.print(
+                    f"[red]Tracker-specific image host '{current_img_host}' "
+                    f"is not approved at {tracker}."
+                )
+                return [], True, images_reuploaded
+
+            meta['imghost'] = current_img_host
+            if meta.get('debug'):
+                console.print(
+                    f"[green]Uploading to tracker-preferred host "
+                    f"'{current_img_host}' for {tracker}.[/green]"
+                )
+
+        else:
+            # Existing behavior for trackers without their own preference order.
+            max_retries = len(approved_image_hosts)
+            while img_host_index <= max_retries:
+                current_img_host_key = f'img_host_{img_host_index}'
+                current_img_host = _as_str(default_config.get(current_img_host_key))
+
+                if not current_img_host:
+                    console.print("[red]No more image hosts left to try.")
+                    return [], True, images_reuploaded
+
+                if current_img_host not in approved_image_hosts:
+                    console.print(
+                        f"[red]Your preferred image host '{current_img_host}' "
+                        f"is not supported at {tracker}, trying next host."
+                    )
+                    retry_mode = True
+                    images_reuploaded = True
+                    img_host_index += 1
+                    continue
+
                 meta['imghost'] = current_img_host
-                if meta['debug']:
-                    console.print(f"[green]Uploading to approved host '{current_img_host}'.")
+                if meta.get('debug'):
+                    console.print(
+                        f"[green]Uploading to approved host '{current_img_host}'.[/green]"
+                    )
                 break
 
         uploaded_images, _ = await uploadscreens_manager.upload_screens(

@@ -2,6 +2,8 @@
 from typing import Any, Optional
 
 from src.console import console
+from src.get_desc import DescriptionBuilder
+from src.rehostimages import RehostImagesManager
 from src.trackers.COMMON import COMMON
 from src.trackers.UNIT3D import UNIT3D
 
@@ -14,7 +16,22 @@ class LST(UNIT3D):
         super().__init__(config, tracker_name='LST')
         self.config: Config = config
         self.common = COMMON(config)
+        self.rehost_images_manager = RehostImagesManager(config)
         self.tracker = 'LST'
+
+        self.approved_image_hosts = [
+            "lostimg",
+            "imgbb",
+            "imgbox",
+            "pixhost",
+        ]
+
+        self.preferred_image_hosts = [
+            "lostimg",
+            "imgbb",
+            "imgbox",
+            "pixhost",
+        ]
         self.base_url = 'https://lst.gg'
         self.banned_url = f'{self.base_url}/api/bannedReleaseGroups'
         self.id_url = f'{self.base_url}/api/torrents/'
@@ -24,6 +41,41 @@ class LST(UNIT3D):
         self.trumping_url = f'{self.base_url}/api/reports/torrents/'
         self.banned_groups = []
         pass
+
+    async def check_image_hosts(self, meta: Meta) -> None:
+        url_host_mapping = {
+            "lostimg.cc": "lostimg",
+            "ibb.co": "imgbb",
+            "imgbox.com": "imgbox",
+            "pixhost.to": "pixhost",
+        }
+
+        await self.rehost_images_manager.check_hosts(
+            meta,
+            self.tracker,
+            url_host_mapping=url_host_mapping,
+            img_host_index=1,
+            approved_image_hosts=self.approved_image_hosts,
+            preferred_image_hosts=self.preferred_image_hosts,
+        )
+
+    async def get_description(self, meta: Meta) -> dict[str, str]:
+        image_list = (
+            meta["LST_images_key"]
+            if meta.get("LST_images_key")
+            else meta.get("image_list", [])
+        )
+
+        return {
+            "description": await DescriptionBuilder(
+                self.tracker,
+                self.config,
+            ).unit3d_edit_desc(
+                meta,
+                image_list=image_list,
+                approved_image_hosts=self.approved_image_hosts,
+            )
+        }
 
     async def get_additional_checks(self, meta: Meta) -> bool:
         should_continue = True

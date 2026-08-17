@@ -241,11 +241,34 @@ class TL:
         )
         return [image['raw_url'] for image in images if image.get('raw_url')]
 
-    def get_name(self, meta: Meta) -> str:
-        is_scene = bool(meta.get('scene_name'))
-        name = str(meta.get('scene_name', '')) if is_scene else str(meta.get('name', '')).replace(str(meta.get('aka', '')), '')
+    def get_name(self, meta):
+        # Prefer scene name if present
+        if meta.get('scene_name'):
+            return meta['scene_name']
 
-        return name
+        # If we have a normal file path and it's a single video file, use filename (no extension)
+        filelist = meta.get('filelist') or []
+        path = meta.get('path') or ""
+
+        # Handle multi-file uploads: use folder name instead of BDMV/VIDEO_TS
+        if len(filelist) > 1:
+            if path.endswith(("BDMV", "VIDEO_TS")):
+                return os.path.basename(os.path.dirname(path))
+            return os.path.basename(path)
+
+        # Handle single-file uploads: if it's a video, use the file name without extension
+        if len(filelist) == 1:
+            fn = os.path.basename(filelist[0])
+            base, ext = os.path.splitext(fn)
+            if ext.lower() in (".mkv", ".mp4", ".ts"):
+                return base
+
+        # Fallback: meta name (strip aka if present)
+        name = meta.get("name", "")
+        aka = meta.get("aka", "")
+        if aka and name:
+            name = name.replace(aka, "")
+        return name.strip() or os.path.basename(path) or "UNKNOWN"
 
     async def search_existing(self, meta: Meta, _disctype: str) -> list[dict[str, Any]]:
         login = await self.login(meta, force=True)

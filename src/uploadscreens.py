@@ -62,7 +62,8 @@ async def upload_image_task(args: Sequence[Any]) -> dict[str, Any]:
 
         if img_host == "imgbox":
             try:
-                image_list = await imgbox_upload(os.getcwd(), [image], return_dict={})
+                imgbox_result: dict[str, Any] = {}
+                image_list = await imgbox_upload(os.getcwd(), [image], return_dict=imgbox_result)
                 if image_list and all(
                     'img_url' in img and 'raw_url' in img and 'web_url' in img for img in image_list
                 ):
@@ -72,7 +73,10 @@ async def upload_image_task(args: Sequence[Any]) -> dict[str, Any]:
                 else:
                     return {
                         'status': 'failed',
-                        'reason': "Imgbox upload failed. No valid URLs returned."
+                        'reason': imgbox_result.get(
+                            'error_reason',
+                            "Imgbox upload failed. No valid URLs returned."
+                        )
                     }
             except Exception as e:
                 return {
@@ -142,8 +146,23 @@ async def upload_image_task(args: Sequence[Any]) -> dict[str, Any]:
 
                 async with httpx.AsyncClient() as client:
                     response = await client.post(url, data=data, timeout=timeout)
-                    response_data = response.json()
+                    console.print(f"[cyan]ImgBB HTTP status: {response.status_code}")
+
+                    try:
+                        response_data = response.json()
+                    except Exception as e:
+                        console.print(f"[red]ImgBB returned non-JSON data: {response.text}")
+                        console.print(f"[red]JSON error: {e}")
+                        return {'status': 'failed', 'reason': 'imgbb returned invalid response'}
+
                     if response.status_code != 200 or not response_data.get('success'):
+                        console.print(f"[red]ImgBB response: {response.text}")
+
+                        error = response_data.get('error', {})
+                        if error.get('code') == 100 or 'rate limit' in str(error.get('message', '')).lower():
+                            console.print("[yellow]ImgBB rate limit reached. Skipping further ImgBB retries for this image.[/yellow]")
+                            return {'status': 'failed', 'reason': 'imgbb rate limit reached'}
+
                         console.print("[yellow]imgbb failed, trying next image host")
                         return {'status': 'failed', 'reason': 'imgbb upload failed'}
 
@@ -280,6 +299,183 @@ async def upload_image_task(args: Sequence[Any]) -> dict[str, Any]:
                 console.print(f"[red]Invalid JSON response from utppm: {e}")
                 return {'status': 'failed', 'reason': 'Invalid JSON response'}
 
+        elif img_host == "bluimg":
+            url = "https://img.blutopia.cc/api/1/upload"
+            try:
+                api_key = str(config['DEFAULT'].get('bluimg_api', '')).strip()
+                if not api_key:
+                    return {
+                        'status': 'failed',
+                        'reason': 'Missing BLU image host API key'
+                    }
+
+                headers = {
+                    'X-API-Key': api_key,
+                }
+
+                async with httpx.AsyncClient() as client, aiofiles.open(image, 'rb') as img_file:
+                    files = {
+                        'source': (
+                            os.path.basename(image),
+                            await img_file.read(),
+                            'image/png'
+                        )
+                    }
+
+                    response = await client.post(
+                        url,
+                        headers=headers,
+                        data={'format': 'json'},
+                        files=files,
+                        timeout=timeout
+                    )
+
+                    console.print(f"[cyan]BLUImg HTTP status: {response.status_code}")
+
+                    try:
+                        response_data = response.json()
+                    except ValueError:
+                        console.print(f"[red]BLUImg returned non-JSON data: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': 'BLUImg returned invalid response'
+                        }
+
+                    if response.status_code != 200 or not response_data.get('success'):
+                        console.print(f"[red]BLUImg response: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': f'BLUImg upload failed with status code {response.status_code}'
+                        }
+
+                    image_data = response_data.get('image', {})
+
+                    raw_url = (
+                        image_data.get('image', {}).get('url')
+                        or image_data.get('url')
+                    )
+
+                    img_url = (
+                        image_data.get('medium', {}).get('url')
+                        or image_data.get('thumb', {}).get('url')
+                        or raw_url
+                    )
+
+                    web_url = image_data.get('url_viewer')
+
+                    if not raw_url or not web_url:
+                        console.print(f"[red]BLUImg response contained incomplete URLs: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': 'BLUImg upload succeeded but URLs were incomplete'
+                        }
+
+                    if meta['debug']:
+                        console.print(
+                            f"[green]BLUImg URLs: "
+                            f"img_url={img_url}, raw_url={raw_url}, web_url={web_url}"
+                        )
+
+            except httpx.TimeoutException:
+                console.print("[red]Request to BLUImg timed out.")
+                return {
+                    'status': 'failed',
+                    'reason': 'Request timed out'
+                }
+
+            except httpx.RequestError as e:
+                console.print(f"[red]BLUImg request failed with error: {e}")
+                return {
+                    'status': 'failed',
+                    'reason': str(e)
+                }
+
+        elif img_host == "lostimg":
+            url = "https://lostimg.cc/api/v1/images"
+            try:
+                api_key = str(config['DEFAULT'].get('lostimg_api', '')).strip()
+                if not api_key:
+                    return {
+                        'status': 'failed',
+                        'reason': 'Missing LostImg API key'
+                    }
+
+                headers = {
+                    'X-API-Key': api_key,
+                }
+
+                async with httpx.AsyncClient() as client, aiofiles.open(image, 'rb') as img_file:
+                    files = {
+                        'file[]': (
+                            os.path.basename(image),
+                            await img_file.read(),
+                            'image/png'
+                        )
+                    }
+
+                    response = await client.post(
+                        url,
+                        headers=headers,
+                        files=files,
+                        timeout=timeout
+                    )
+
+                    console.print(f"[cyan]LostImg HTTP status: {response.status_code}")
+
+                    try:
+                        response_data = response.json()
+                    except ValueError:
+                        console.print(f"[red]LostImg returned non-JSON data: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': 'LostImg returned invalid response'
+                        }
+
+                    if response.status_code not in (200, 201):
+                        console.print(f"[red]LostImg response: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': f'LostImg upload failed with status code {response.status_code}'
+                        }
+
+                    uploaded_url = response_data.get('url')
+
+                    if not uploaded_url:
+                        urls = response_data.get('urls', [])
+                        if isinstance(urls, list) and urls:
+                            uploaded_url = urls[0]
+
+                    if not uploaded_url:
+                        console.print(f"[red]LostImg response contained no URL: {response.text}")
+                        return {
+                            'status': 'failed',
+                            'reason': 'LostImg upload succeeded but no URL was returned'
+                        }
+
+                    raw_url = str(uploaded_url)
+                    img_url = raw_url
+                    web_url = raw_url
+
+                    if meta['debug']:
+                        console.print(
+                            f"[green]LostImg URLs: "
+                            f"img_url={img_url}, raw_url={raw_url}, web_url={web_url}"
+                        )
+
+            except httpx.TimeoutException:
+                console.print("[red]Request to LostImg timed out.")
+                return {
+                    'status': 'failed',
+                    'reason': 'Request timed out'
+                }
+
+            except httpx.RequestError as e:
+                console.print(f"[red]LostImg request failed with error: {e}")
+                return {
+                    'status': 'failed',
+                    'reason': str(e)
+                }
+
         elif img_host == "onlyimage":
             url = "https://onlyimage.org/api/1/upload"
             try:
@@ -334,6 +530,10 @@ async def upload_image_task(args: Sequence[Any]) -> dict[str, Any]:
                     response = await client.post(url, data=data, files=files, timeout=timeout)
 
                     if response.status_code != 200:
+                        if response.status_code == 413:
+                            console.print("[yellow]Pixhost rejected image: file too large (HTTP 413).[/yellow]")
+                            return {'status': 'failed', 'reason': 'pixhost file too large'}
+
                         console.print(f"[yellow]pixhost failed with status code {response.status_code}, trying next image host")
                         return {'status': 'failed', 'reason': f'pixhost upload failed with status code {response.status_code}'}
 
@@ -738,7 +938,7 @@ async def _upload_screens(
 
     # Concurrency Control
     default_pool_size = len(upload_tasks)
-    host_limits = {"onlyimage": 6, "ptscreens": 6, "lensdump": 1, "passtheimage": 6}
+    host_limits = {"onlyimage": 6, "ptscreens": 6, "lensdump": 1, "passtheimage": 6, "imgbox": 1, "imgbb": 1}
     pool_size = host_limits.get(img_host, default_pool_size)
     max_workers = min(len(upload_tasks), pool_size)
     semaphore = asyncio.Semaphore(max_workers)
@@ -746,15 +946,28 @@ async def _upload_screens(
     # Track running tasks for cancellation
     running_tasks: set[asyncio.Task[dict[str, Any]]] = set()
 
+    # Per-release host state. These reset when the next release is processed.
+    imgbox_unavailable = False
+    imgbb_rate_limited = False
+
     async def async_upload(
         task: tuple[int, str, str, dict[str, Any], dict[str, Any]],
         max_retries: int = 3,
     ) -> Union[tuple[int, dict[str, Any]], None]:
         """Upload image with concurrency control and retry logic."""
+        nonlocal imgbox_unavailable, imgbb_rate_limited
         index, *task_args = task
         retry_count = 0
 
         async with semaphore:
+            if img_host == "imgbox" and imgbox_unavailable:
+                console.print(f"[yellow]Imgbox already marked unavailable for this release. Skipping image {index}.[/yellow]")
+                return None
+
+            if img_host == "imgbb" and imgbb_rate_limited:
+                console.print(f"[yellow]ImgBB already rate-limited for this release. Skipping image {index}.[/yellow]")
+                return None
+
             while retry_count <= max_retries:
                 future: Optional[asyncio.Task[dict[str, Any]]] = None
                 try:
@@ -774,6 +987,23 @@ async def _upload_screens(
                                 return None
                             elif "api key" in reason.lower():
                                 console.print(f"[red]API key error for {img_host}. Aborting further attempts.[/red]")
+                                return None
+                            elif "rate limit" in reason.lower():
+                                if img_host == "imgbb":
+                                    imgbb_rate_limited = True
+                                    console.print("[yellow]ImgBB rate limit reached. Disabling ImgBB for the remainder of this release.[/yellow]")
+                                else:
+                                    console.print(f"[yellow]Rate limit reached for {img_host}. Skipping retries for image {index}.[/yellow]")
+                                return None
+                            elif "service unavailable" in reason.lower():
+                                if img_host == "imgbox":
+                                    imgbox_unavailable = True
+                                    console.print("[yellow]Imgbox is unavailable. Disabling Imgbox for the remainder of this release.[/yellow]")
+                                else:
+                                    console.print(f"[yellow]{img_host} is unavailable. Skipping retries for image {index}.[/yellow]")
+                                return None
+                            elif "file too large" in reason.lower():
+                                console.print(f"[yellow]{img_host} rejected image {index} because the file is too large. Skipping retries.[/yellow]")
                                 return None
                             if retry_count < max_retries:
                                 retry_count += 1
@@ -836,11 +1066,13 @@ async def _upload_screens(
             console.print(f"[blue]Double checking current image host: {img_host}, Initial image host: {initial_img_host}[/blue]")
             console.print(f"[blue]retry_mode: {retry_mode}, using_custom_img_list: {using_custom_img_list}[/blue]")
             console.print(f"[blue]successfully_uploaded={len(successfully_uploaded)}, meta['image_list']={len(image_list)}, cutoff={meta.get('cutoff', 1)}[/blue]")
-        if (len(successfully_uploaded) + len(image_list)) < images_needed and not retry_mode and img_host == initial_img_host and not using_custom_img_list:
+        if (len(successfully_uploaded) + len(image_list)) < images_needed and img_host == initial_img_host and not using_custom_img_list:
             img_host_num += 1
             next_host_key = f'img_host_{img_host_num}'
-            if next_host_key in default_config:
-                meta['imghost'] = default_config[next_host_key]
+            next_host = str(default_config.get(next_host_key, '')).strip()
+
+            if next_host:
+                meta['imghost'] = next_host
                 console.print(f"[cyan]Switching to the next image host: {meta['imghost']}[/cyan]")
 
                 gc.collect()
@@ -910,7 +1142,20 @@ async def imgbox_upload(
                     async for submission in cast(Any, gallery).add([image]):
                         submission_data = cast(dict[str, Any], submission)
                         if not submission_data.get('success'):
-                            console.print(f"[red]Error uploading to imgbox: [yellow]{submission_data.get('error')}[/yellow][/red]")
+                            error_text = str(submission_data.get('error', 'Unknown Imgbox error'))
+
+                            if (
+                                '500' in error_text
+                                or "something went wrong" in error_text.lower()
+                            ):
+                                console.print("[yellow]Imgbox HTTP 500: service unavailable.[/yellow]")
+                                return_dict['error_reason'] = 'imgbox service unavailable'
+                            else:
+                                console.print(f"[red]Error uploading to imgbox: [yellow]{error_text}[/yellow][/red]")
+                                if 'larger than 10485760 bytes' in error_text.lower():
+                                    return_dict['error_reason'] = 'imgbox file too large'
+                                else:
+                                    return_dict['error_reason'] = f'imgbox upload error: {error_text}'
                         else:
                             web_url = cast(Optional[str], submission_data.get('web_url'))
                             img_url = cast(Optional[str], submission_data.get('thumbnail_url'))

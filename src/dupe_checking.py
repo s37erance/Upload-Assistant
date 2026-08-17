@@ -318,8 +318,8 @@ class DupeChecker:
                                     console.log(f"[debug] File count match found: {meta['file_count_match']}")
                                 remember_match('file_count')
                                 return False
-                if tracker_name in ["BHD"]:
-                    # BHD: compare sizes
+                if tracker_name in ["BHD", "HUNO"]:
+                    # BHD/HUNO: compare sizes
                     entry_size = coerce_int(entry.get('size'))
                     source_size = coerce_int(meta.get('source_size'))
                     if entry_size is not None and source_size is not None:
@@ -387,6 +387,7 @@ class DupeChecker:
                 huno_name = str(huno_name_map.get('name', huno_name_result)) if isinstance(huno_name_result, dict) else str(huno_name_result)
                 if str(entry.get('name')) == huno_name:
                     meta['filename_match'] = f"{entry.get('name')} = {entry.get('link', None)}"
+                    remember_match('filename')
                     return False
 
             if tracker_name in ["BHD", "MTV", "RTF", "AR"] and (
