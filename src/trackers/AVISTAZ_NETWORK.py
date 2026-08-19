@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional, cast
 from urllib.parse import urlparse
 
 import aiofiles
+import bencodepy
 import cli_ui
 import httpx
 from bs4 import BeautifulSoup
@@ -214,8 +215,8 @@ class AZTrackerBase:
             )
         return False
 
-    async def search_existing(self, meta: Meta, _) -> list[dict[str, str]]:
-        duplicates: list[dict[str, str]] = []
+    async def search_existing(self, meta: Meta, _) -> list[dict[str, Any]]:
+        duplicates: list[dict[str, Any]] = []
 
         if self.config['TRACKERS'][self.tracker].get('check_for_rules', True):
             warnings = self.rules(meta)
@@ -307,8 +308,74 @@ class AZTrackerBase:
                     dupe_entry = {
                         'name': name,
                         'size': size,
-                        'link': torrent_link
+                        'link': torrent_link,
+                        'download': torrent_link.replace('/torrent/', '/download/torrent/') if torrent_link else None
                     }
+
+                    # PHD's search page only exposes a rounded display size and no file list.
+                    # Fetch the .torrent so cross-seed detection can use the actual filenames,
+                    # file count, and exact byte size.
+                    if self.tracker == "PHD" and dupe_entry.get('download'):
+                        try:
+                            torrent_response = await self.session.get(
+                                str(dupe_entry['download']),
+                                follow_redirects=True
+                            )
+                            torrent_response.raise_for_status()
+
+                            metainfo = bencodepy.decode(torrent_response.content)
+                            info = metainfo.get(b'info', {})
+
+                            torrent_files: list[str] = []
+                            total_size = 0
+
+                            if isinstance(info.get(b'files'), list):
+                                for torrent_file in info[b'files']:
+                                    raw_path = torrent_file.get(b'path.utf-8') or torrent_file.get(b'path') or []
+                                    path_parts = [
+                                        part.decode('utf-8', errors='replace') if isinstance(part, bytes) else str(part)
+                                        for part in raw_path
+                                    ]
+                                    if path_parts:
+                                        torrent_files.append('/'.join(path_parts))
+
+                                    try:
+                                        total_size += int(torrent_file.get(b'length', 0) or 0)
+                                    except (TypeError, ValueError):
+                                        pass
+                            else:
+                                raw_name = info.get(b'name.utf-8') or info.get(b'name')
+                                if isinstance(raw_name, bytes):
+                                    torrent_name = raw_name.decode('utf-8', errors='replace')
+                                else:
+                                    torrent_name = str(raw_name or '')
+
+                                if torrent_name:
+                                    torrent_files.append(torrent_name)
+
+                                try:
+                                    total_size = int(info.get(b'length', 0) or 0)
+                                except (TypeError, ValueError):
+                                    total_size = 0
+
+                            if torrent_files:
+                                dupe_entry['files'] = torrent_files
+                                dupe_entry['file_count'] = len(torrent_files)
+
+                            if total_size:
+                                dupe_entry['size'] = total_size
+
+                            if meta.get('debug'):
+                                console.print(
+                                    f"[cyan]PHD torrent metadata: "
+                                    f"{len(torrent_files)} file(s), {total_size} bytes[/cyan]"
+                                )
+
+                        except Exception as e:
+                            if meta.get('debug'):
+                                console.print(
+                                    f"[yellow]PHD: Unable to inspect candidate torrent metadata: {e}[/yellow]"
+                                )
 
                     if meta.get('is_disc') == "BDMV":
                         bd_info = await self.get_dupe_bdinfo(torrent_link)

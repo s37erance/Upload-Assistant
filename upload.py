@@ -722,6 +722,16 @@ async def process_meta(meta: Meta, base_dir: str, bot: Any = None) -> None:
 
         meta['frame_overlay'] = config['DEFAULT'].get('frame_overlay', False)
         tracker_status_map = cast(dict[str, dict[str, Any]], meta.get('tracker_status', {}))
+
+        # Nothing further is needed if every tracker was declined.
+        if not any(
+            status.get('upload', False) is True
+            for status in tracker_status_map.values()
+        ):
+            console.print("[yellow]No trackers selected for upload. Skipping upload preparation.[/yellow]")
+            meta['we_are_uploading'] = False
+            return
+
         for tracker in ['AZ', 'CZ', 'PHD']:
             upload_status = tracker_status_map.get(tracker, {}).get('upload', False)
             if tracker in meta['trackers'] and meta['frame_overlay'] and upload_status is True:
@@ -895,13 +905,26 @@ async def process_meta(meta: Meta, base_dir: str, bot: Any = None) -> None:
                 if manual_frames_count > 0:
                     meta['screens'] = manual_frames_count
                 cutoff = int(meta.get('cutoff') or 1)
-                if len(meta.get('image_list', [])) < cutoff and meta.get('skip_imghost_upload', False) is False:
+                if (
+                    any(
+                        status.get('upload', False) is True
+                        for status in tracker_status_map.values()
+                    )
+                    and len(meta.get('image_list', [])) < cutoff
+                    and meta.get('skip_imghost_upload', False) is False
+                ):
                     # Validate and (if needed) rehost images to tracker-approved hosts before uploading any new screenshots.
                     trackers_with_image_host_requirements = {'A4K', 'BHD', 'BLU', 'DC', 'GPW', 'HUNO', 'LST', 'MTV', 'OE', 'PTP', 'STC', 'TVC'}
 
+                    tracker_status_map = cast(dict[str, dict[str, Any]], meta.get('tracker_status', {}))
                     relevant_trackers = [
                         t for t in cast(list[Any], meta.get('trackers', []))
-                        if isinstance(t, str) and t in trackers_with_image_host_requirements and t in tracker_class_map
+                        if (
+                            isinstance(t, str)
+                            and t in trackers_with_image_host_requirements
+                            and t in tracker_class_map
+                            and tracker_status_map.get(t, {}).get('upload', False) is True
+                        )
                     ]
 
                     # If all relevant trackers share exactly one common approved host that the user has configured,
@@ -2043,15 +2066,43 @@ async def process_cross_seeds(meta: Meta) -> None:
                     console.print(f"[yellow]Error getting AR auth credentials: {e}[/yellow]")
 
         async with semaphore:
-            await common.download_tracker_torrent(
-                meta,
-                tracker,
-                headers=headers,
-                params=None,
-                downurl=download_url,
-                hash_is_id=False,
-                cross=True
-            )
+            if tracker == "PHD":
+                try:
+                    tracker_factory = tracker_class_map.get("PHD")
+                    if tracker_factory is None:
+                        raise RuntimeError("PHD tracker class not found")
+
+                    phd = tracker_factory(config=config)
+                    cookie_jar = await phd.cookie_validator.load_session_cookies(meta, "PHD")
+                    if cookie_jar:
+                        phd.session.cookies = cookie_jar
+
+                    response = await phd.session.get(download_url, follow_redirects=True)
+                    response.raise_for_status()
+
+                    torrent_path = (
+                        f"{meta['base_dir']}/tmp/{meta['uuid']}/[PHD_cross].torrent"
+                    )
+                    async with aiofiles.open(torrent_path, "wb") as f:
+                        await f.write(response.content)
+
+                    if debug:
+                        console.print("[green]Downloaded authenticated PHD cross-seed torrent[/green]")
+
+                except Exception as e:
+                    console.print(f"[yellow]Warning: Could not download PHD cross-seed torrent: {e}[/yellow]")
+                    return
+            else:
+                await common.download_tracker_torrent(
+                    meta,
+                    tracker,
+                    headers=headers,
+                    params=None,
+                    downurl=download_url,
+                    hash_is_id=False,
+                    cross=True
+                )
+
             await client.add_to_client(meta, tracker, cross=True)
 
     tasks = [(tracker, asyncio.create_task(handle_cross_seed(tracker))) for tracker in valid_trackers]
