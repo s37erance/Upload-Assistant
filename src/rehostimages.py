@@ -266,9 +266,43 @@ async def _check_hosts(
             meta[new_images_key] = image_list
 
         if retry_mode:
-            console.print(f"[yellow]Switching to the next image host. Current index: {img_host_index}")
+            # Before uploading the same screenshots again, see whether the
+            # existing shared image_list is already on a host approved by
+            # this tracker.
+            shared_images = cast(list[dict[str, str]], meta.get('image_list', []))
+            reusable_images: list[dict[str, str]] = []
+            shared_images_valid = bool(shared_images)
+
+            for shared_image in shared_images:
+                raw_url = _as_str(shared_image.get('raw_url'))
+                if not raw_url:
+                    shared_images_valid = False
+                    break
+
+                hostname = urlparse(raw_url).netloc
+                matched_host = await match_host(hostname, url_host_mapping.keys())
+                mapped_host = url_host_mapping.get(matched_host, matched_host)
+
+                if mapped_host not in approved_image_hosts:
+                    shared_images_valid = False
+                    break
+
+                reusable_images.append(shared_image)
+
+            if shared_images_valid and len(reusable_images) == len(shared_images):
+                meta[new_images_key] = reusable_images.copy()
+                console.print(
+                    f"[green]Preferred image host failed for {tracker}; "
+                    f"reusing {len(reusable_images)} existing approved shared images instead.[/green]"
+                )
+                return meta[new_images_key], False, images_reuploaded
+
+            console.print(
+                f"[yellow]No reusable shared images available for {tracker}. "
+                f"Switching to the next image host. Current index: {img_host_index}[/yellow]"
+            )
             img_host_index += 1
-            continue  # Retry with next host
+            continue
 
         break
 
@@ -604,10 +638,21 @@ async def _handle_image_upload(
                     )
                 break
 
-        uploaded_images, _ = await uploadscreens_manager.upload_screens(
-            meta, multi_screens, img_host_index, 0, multi_screens,
-            all_screenshots, {new_images_key: meta[new_images_key]}, retry_mode
-        )
+        try:
+            uploaded_images, _ = await uploadscreens_manager.upload_screens(
+                meta, multi_screens, img_host_index, 0, multi_screens,
+                all_screenshots, {new_images_key: meta[new_images_key]}, retry_mode
+            )
+        except Exception as e:
+            console.print(
+                f"[yellow]Image host '{meta.get('imghost')}' failed for {tracker}: {e}[/yellow]"
+            )
+
+            if original_imghost:
+                meta['imghost'] = original_imghost
+
+            return [], True, True
+
         if uploaded_images:
             meta[new_images_key] = uploaded_images
 
