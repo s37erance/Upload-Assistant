@@ -1925,15 +1925,22 @@ async def process_cross_seeds(meta: Meta) -> None:
 
         api_key = tracker_config.get('api_key', '')
         announce_url = tracker_config.get('announce_url', '')
+        passkey = tracker_config.get('passkey', '')
 
-        # Ensure both values are strings and strip whitespace
+        # Normalize configured credentials
         api_key = str(api_key).strip() if api_key else ''
         announce_url = str(announce_url).strip() if announce_url else ''
+        passkey = str(passkey).strip() if passkey else ''
 
-        # Skip if both api_key and announce_url are empty
-        if not api_key and not announce_url:
+        # Most trackers require an API key or announce URL here.
+        # TorrentLeech uses its passkey plus authenticated cookies instead.
+        has_credentials = bool(api_key or announce_url or (tracker == 'TL' and passkey))
+
+        if not has_credentials:
             if meta.get('debug'):
-                console.print(f"[yellow]Tracker {tracker} has no api_key or announce_url set, skipping[/yellow]")
+                console.print(
+                    f"[yellow]Tracker {tracker} has no usable cross-seed credentials set, skipping[/yellow]"
+                )
             continue
 
         # Skip trackers with placeholder announce URLs
@@ -2085,31 +2092,53 @@ async def process_cross_seeds(meta: Meta) -> None:
                     console.print(f"[yellow]Error getting AR auth credentials: {e}[/yellow]")
 
         async with semaphore:
-            if tracker == "PHD":
+            if tracker in ["PHD", "TL"]:
                 try:
-                    tracker_factory = tracker_class_map.get("PHD")
+                    tracker_factory = tracker_class_map.get(tracker)
                     if tracker_factory is None:
-                        raise RuntimeError("PHD tracker class not found")
+                        raise RuntimeError(f"{tracker} tracker class not found")
 
-                    phd = tracker_factory(config=config)
-                    cookie_jar = await phd.cookie_validator.load_session_cookies(meta, "PHD")
-                    if cookie_jar:
-                        phd.session.cookies = cookie_jar
+                    tracker_instance = tracker_factory(config=config)
 
-                    response = await phd.session.get(download_url, follow_redirects=True)
+                    if tracker == "PHD":
+                        cookie_jar = await tracker_instance.cookie_validator.load_session_cookies(meta, "PHD")
+                        if cookie_jar:
+                            tracker_instance.session.cookies = cookie_jar
+
+                    elif tracker == "TL":
+                        logged_in = await tracker_instance.login(meta, force=True)
+                        if not logged_in:
+                            raise RuntimeError("TL cookie login failed")
+
+                    response = await tracker_instance.session.get(
+                        download_url,
+                        follow_redirects=True
+                    )
                     response.raise_for_status()
 
+                    # A successful .torrent response should be bencoded.
+                    if not response.content.startswith(b"d"):
+                        raise RuntimeError(
+                            f"Downloaded content is not a torrent "
+                            f"(HTTP {response.status_code}, "
+                            f"content-type={response.headers.get('content-type', 'unknown')})"
+                        )
+
                     torrent_path = (
-                        f"{meta['base_dir']}/tmp/{meta['uuid']}/[PHD_cross].torrent"
+                        f"{meta['base_dir']}/tmp/{meta['uuid']}/[{tracker}_cross].torrent"
                     )
                     async with aiofiles.open(torrent_path, "wb") as f:
                         await f.write(response.content)
 
                     if debug:
-                        console.print("[green]Downloaded authenticated PHD cross-seed torrent[/green]")
+                        console.print(
+                            f"[green]Downloaded authenticated {tracker} cross-seed torrent[/green]"
+                        )
 
                 except Exception as e:
-                    console.print(f"[yellow]Warning: Could not download PHD cross-seed torrent: {e}[/yellow]")
+                    console.print(
+                        f"[yellow]Warning: Could not download {tracker} cross-seed torrent: {e}[/yellow]"
+                    )
                     return
             else:
                 await common.download_tracker_torrent(

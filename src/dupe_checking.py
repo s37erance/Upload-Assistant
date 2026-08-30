@@ -318,8 +318,8 @@ class DupeChecker:
                                     console.log(f"[debug] File count match found: {meta['file_count_match']}")
                                 remember_match('file_count')
                                 return False
-                if tracker_name in ["BHD", "HUNO"]:
-                    # BHD/HUNO: compare sizes
+                if tracker_name in ["BHD", "HUNO", "TL"]:
+                    # BHD/HUNO/TL: compare exact byte sizes
                     entry_size = coerce_int(entry.get('size'))
                     source_size = coerce_int(meta.get('source_size'))
                     if entry_size is not None and source_size is not None:

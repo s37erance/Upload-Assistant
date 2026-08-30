@@ -334,13 +334,21 @@ class TL:
 
             for torrent in torrents:
                 name = str(torrent.get('name', ''))
-                link = f"{self.torrent_url}{torrent.get('fid')}"
+                fid = str(torrent.get('fid', ''))
+                filename = str(torrent.get('filename', ''))
+                link = f"{self.torrent_url}{fid}"
                 size = torrent.get('size')
+
                 if not any(keyword in name.lower() for keyword in forbidden_keywords):
                     results.append({
                         'name': name,
                         'size': size,
-                        'link': link
+                        'link': link,
+                        'download': (
+                            f"{self.base_url}/download/{fid}/{filename}"
+                            if fid and filename else None
+                        ),
+                        'id': fid,
                     })
 
         except Exception as e:
