@@ -1946,12 +1946,31 @@ async def process_cross_seeds(meta: Meta) -> None:
 
         valid_unchecked_trackers.append(tracker)
 
-    # Search for cross-seeds on unchecked trackers
-    if valid_unchecked_trackers and config['DEFAULT'].get('cross_seed_check_everything', False):
-        console.print(f"[cyan]Checking for cross-seeds on unchecked trackers: {valid_unchecked_trackers}[/cyan]")
+    # Search for additional cross-seeds on unchecked trackers.
+    # When cross_seed_check_everything is disabled, only trackers explicitly
+    # listed in cross_seed_only_trackers are checked.
+    cross_seed_check_everything = config['DEFAULT'].get('cross_seed_check_everything', False)
+
+    raw_cross_seed_only = config['DEFAULT'].get('cross_seed_only_trackers', [])
+    cross_seed_only_trackers = {
+        str(tracker).strip().upper()
+        for tracker in raw_cross_seed_only
+        if str(tracker).strip()
+    }
+
+    if cross_seed_check_everything:
+        trackers_to_check = valid_unchecked_trackers
+    else:
+        trackers_to_check = [
+            tracker for tracker in valid_unchecked_trackers
+            if tracker in cross_seed_only_trackers
+        ]
+
+    if trackers_to_check:
+        console.print(f"[cyan]Checking for cross-seeds on unchecked trackers: {trackers_to_check}[/cyan]")
 
         try:
-            await validate_tracker_logins(meta, valid_unchecked_trackers)
+            await validate_tracker_logins(meta, trackers_to_check)
             await asyncio.sleep(0.2)
         except Exception as e:
             console.print(f"[yellow]Warning: Tracker validation encountered an error: {e}[/yellow]")
@@ -1993,7 +2012,7 @@ async def process_cross_seeds(meta: Meta) -> None:
                     console.print(f"[yellow]Error checking {tracker} for cross-seeds: {e}[/yellow]")
 
         # Run all dupe checks concurrently
-        await asyncio.gather(*[check_tracker_for_dupes(tracker) for tracker in valid_unchecked_trackers], return_exceptions=True)
+        await asyncio.gather(*[check_tracker_for_dupes(tracker) for tracker in trackers_to_check], return_exceptions=True)
 
         # Restore original unattended value
         meta['unattended'] = original_unattended
