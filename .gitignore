@@ -28,3 +28,6 @@ data/*.json
 venv/*
 .pyright
 web_ui/static/js/node_modules/
+
+# Runtime-downloaded MediaInfo binaries
+bin/MI/linux/
